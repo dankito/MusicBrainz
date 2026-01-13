@@ -1,0 +1,322 @@
+package net.dankito.music.musicbrainz.db.dumpreader.db
+
+import net.codinux.util.stopwatch.Stopwatch
+import net.dankito.music.musicbrainz.db.dumpreader.serialization.MergedDataConsumer
+import net.dankito.music.musicbrainz.db.dumpreader.model.Area
+import net.dankito.music.musicbrainz.db.dumpreader.model.Artist
+import net.dankito.music.musicbrainz.db.dumpreader.model.Recording
+import net.dankito.music.musicbrainz.db.dumpreader.model.Release
+import java.sql.Connection
+import java.sql.Statement
+
+open class DuckDbDataMerger(
+    protected val rowMapper: RowMapper = RowMapper(),
+) {
+
+
+    open fun mergeDataForCopiedTable(copiedTable: String, connection: Connection, consumer: MergedDataConsumer) {
+        when (copiedTable) {
+            "iso_3166_3" -> mergeArtistData(connection.createStatement(), consumer)
+            "release_unknown_country" -> mergeReleaseData(connection.createStatement(), consumer)
+            // merging release data takes appr. 45 s, deserializing release data 2:40 min, while copying track table
+            // takes appr. 6:50 min -> we can rely on that release data is merged and can be used by mapRecordingData() when we come to here
+            "track" -> mergeRecordingData(connection.createStatement(), consumer)
+        }
+    }
+
+
+    protected open fun mergeArtistData(statement: Statement, consumer: MergedDataConsumer) {
+        // there are 119,793 areas in db - this should be small enough to fit into memory
+        val areas = mergeIsoCodesIntoArea(statement)
+
+        mergeArtistData(statement, consumer, areas)
+    }
+
+    protected open fun mergeIsoCodesIntoArea(statement: Statement): Map<Long, Area> {
+        /**
+         * AI's recommendation is to first stream the data from the .tar.bzip2 to the iso tables and then merge it into
+         * area table in one statement:
+         * "If you try to merge "directly" while streaming iso_3166_1, you would have to perform a random-access UPDATE
+         * on the area table for every single row in the ISO stream. While DuckDB is fast, millions of individual
+         * updates are significantly slower than one bulk join."
+         */
+
+        // merge country code (ISO-1), subdivision code (ISO-2) and historic country codes (ISO-3),
+        // but let the 'highest' ISO code win
+        val mergeQuery = """
+            UPDATE area 
+            SET iso_code = iso.code 
+            FROM iso_3166_1 iso 
+            WHERE area.id = iso.area;
+
+            UPDATE area 
+            SET iso_code = iso.code 
+            FROM iso_3166_2 iso 
+            WHERE area.id = iso.area AND area.iso_code IS NULL;
+
+            UPDATE area 
+            SET iso_code = iso.code 
+            FROM iso_3166_3 iso 
+            WHERE area.id = iso.area AND area.iso_code IS NULL;
+        """.trimIndent()
+
+        statement.execute(mergeQuery)
+
+        // the ISO-2 and -3 tables can now be removed, but iso_3166_1 is still needed for merging releases
+        statement.execute("DROP TABLE iso_3166_2; DROP TABLE iso_3166_3;")
+
+        return deserializeAreas(statement)
+    }
+
+    protected open fun deserializeAreas(statement: Statement): Map<Long, Area> {
+        val resultSet = statement.executeQuery("SELECT * FROM area")
+
+        return ResultSetIterator(resultSet) { row ->
+            rowMapper.mapArea(row)
+        }.asSequence().toMap()
+    }
+
+
+    protected open fun mergeArtistData(statement: Statement, consumer: MergedDataConsumer, areas: Map<Long, Area>) {
+        val mergeQuery = """
+            UPDATE artist
+            SET aliases = (
+                SELECT LIST({
+                    'name': aa.name, 
+                    'sort_name': aa.sort_name, 
+                    'type': aa.type, 
+                    'locale': aa.locale, 
+                    'primary_for_locale': aa.primary_for_locale,
+                    'begin_date_year': aa.begin_date_year,
+                    'begin_date_month': aa.begin_date_month,
+                    'begin_date_day': aa.begin_date_day,
+                    'end_date_year': aa.end_date_year,
+                    'end_date_month': aa.end_date_month,
+                    'end_date_day': aa.end_date_day,
+                    'ended': aa.ended,
+                })
+                FROM artist_alias aa
+                WHERE aa.artist = artist.id
+            );
+        """.trimIndent()
+
+        Stopwatch.logDuration("Merge artists") { statement.execute(mergeQuery) }
+
+        statement.execute("DROP TABLE artist_alias;")
+
+        Stopwatch.logDuration("Deserialize artists") { deserializeArtists(statement, areas).forEach { artist ->
+            consumer.mergedArtist(artist)
+        } }
+
+        consumer.mergingArtistsDone()
+    }
+
+    protected open fun deserializeArtists(statement: Statement, areas: Map<Long, Area>): Iterator<Artist> {
+        val resultSet = statement.executeQuery("SELECT * FROM artist")
+
+        return ResultSetIterator(resultSet) { row ->
+            rowMapper.mapArtist(row, areas)
+        }
+    }
+
+
+    protected open fun mergeReleaseData(statement: Statement, consumer: MergedDataConsumer) {
+        val mergedQuery = """
+            DROP TABLE IF EXISTS merged_release_groups;
+            
+            -- 1. Pre-aggregate Artist Refs (also used for recordings, so don't delete it afterwards)
+            CREATE TEMP TABLE aggregated_artist_refs AS
+            SELECT 
+                acn.artist_credit,
+                a.name,
+                LIST({'name': acn.name, 'artist_gid': a.gid, 'type': a.type, 'disambiguation': a.comment} ORDER BY acn.position) as refs
+            FROM artist_credit_name acn
+            JOIN artist a ON acn.artist = a.id
+            GROUP BY acn.artist_credit, a.name;
+            
+            -- 2. Combine known and unknown release events once
+            CREATE TEMP TABLE all_release_events AS
+            SELECT release, country, date_year, date_month, date_day FROM release_country
+            UNION ALL
+            SELECT release, NULL as country, date_year, date_month, date_day FROM release_unknown_country;
+            
+            -- 3. Rank them and save the result
+            DROP TABLE IF EXISTS ranked_releases;
+            
+            CREATE TABLE ranked_releases AS
+            SELECT 
+                r.id as release_id, 
+                r.gid as release_gid, 
+                r.release_group, 
+                re.date_year as release_date_year, 
+                re.date_month as release_date_month, 
+                re.date_day as release_date_day,
+                iso.code as country_code,
+                r.packaging,
+                ROW_NUMBER() OVER (
+                    PARTITION BY r.release_group 
+                    ORDER BY re.date_year ASC, re.date_month ASC, re.date_day ASC,
+                         -- prefer releases with same artist_credit as release_group; e.g. 'Under Pressure' has one release for 'Queen' only, prefer the ones with 'Queen & David Bowie'
+                         case WHEN r.artist_credit = rg.artist_credit THEN 0 ELSE 1 END ASC,
+                         -- prefer worldwide releases to releases in artist's country
+                         CASE
+                            WHEN iso.code = 'XW' THEN 0
+                            WHEN re.country = artist.area THEN 1
+                            ELSE 2
+                         END ASC,
+                         -- 5 = Other; all other packaging types are ranked in their order in table like 1 = Jewel Case, 3 = Digipak, ...
+                         CASE WHEN r.packaging = 5 THEN 1000 ELSE r.packaging END ASC,
+                         r.id ASC 
+                ) as primary_rank
+            FROM release r
+            LEFT JOIN all_release_events re ON r.id = re.release
+            LEFT JOIN iso_3166_1 iso ON re.country = iso.area
+            LEFT JOIN artist_credit_name acn ON r.artist_credit = acn.artist_credit AND acn.position = 0 -- Ensures only the primary artist is joined
+            LEFT JOIN artist artist ON acn.artist = artist.id
+            LEFT JOIN release_group rg ON rg.id = r.release_group
+            WHERE r.status = 1 -- Official releases only
+            ORDER BY r.release_group, primary_rank ASC;
+            
+            -- 4. Create the final permanent table for groups
+            CREATE TABLE IF NOT EXISTS merged_release_groups AS
+            WITH variants AS (
+                -- Pre-aggregate all releases per group into a sorted list
+                SELECT 
+                    release_group,
+                    list({
+                        'id': release_gid,
+                        'release_date_year': release_date_year,
+                        'release_date_month': release_date_month,
+                        'release_date_day': release_date_day,
+                        'country_code': country_code,
+                        'packaging': packaging
+                    } ORDER BY primary_rank ASC) AS release_variants
+                FROM ranked_releases
+                GROUP BY release_group
+            )
+            SELECT 
+                rg.id as release_group_id,
+                rg.gid as release_group_gid,
+                rr_primary.release_id as primary_release_id,
+                rr_primary.release_gid as primary_release_gid,
+                rg.name as title,
+                ar.name as artist_name,
+                ar.refs as artist_refs,
+                rg.type as type,
+                -- TODO: also merge secondary types?
+                rr_primary.release_date_year,
+                rr_primary.release_date_month,
+                rr_primary.release_date_day,
+                rg.comment as disambiguation,
+                v.release_variants
+            FROM release_group rg
+            JOIN ranked_releases rr_primary ON rg.id = rr_primary.release_group
+            LEFT JOIN aggregated_artist_refs ar ON rg.artist_credit = ar.artist_credit
+            LEFT JOIN variants v ON rg.id = v.release_group
+            WHERE rr_primary.primary_rank = 1;
+
+            -- Free up memory immediately
+            DROP TABLE all_release_events;
+            DROP TABLE ranked_releases;
+        """
+
+        Stopwatch.logDuration("Merge release data") { statement.execute(mergedQuery) }
+
+        Stopwatch.logDuration("Deserialize releases") { deserializeReleases(statement).forEach { release ->
+            consumer.mergedRelease(release)
+        } }
+
+        consumer.mergingReleasesDone()
+    }
+
+    protected open fun deserializeReleases(statement: Statement): Iterator<Release> {
+        val resultSet = statement.executeQuery("SELECT * FROM merged_release_groups")
+
+        return ResultSetIterator(resultSet) { row ->
+            rowMapper.mapRelease(row)
+        }
+    }
+
+
+    protected open fun mergeRecordingData(statement: Statement, consumer: MergedDataConsumer) {
+        val mergedQuery = """
+            DROP TABLE IF EXISTS merged_recordings;
+
+            -- 1. Pre-aggregate Aliases
+            CREATE TEMP TABLE aggregated_aliases AS
+            SELECT 
+                recording,
+                LIST({
+                    'name': name, 'sort_name': sort_name, 'type': type, 'locale': locale, 
+                    'primary_for_locale': primary_for_locale, 'ended': ended
+                }) as aliases
+            FROM recording_alias
+            GROUP BY recording;
+
+            -- 2. Pre-aggregate ISRCs
+            CREATE TEMP TABLE aggregated_isrcs AS
+            SELECT recording, LIST(DISTINCT isrc) as isrcs
+            FROM isrc
+            GROUP BY recording;
+
+            -- 3. Pre-aggregate Release and Release Group IDs
+            CREATE TEMP TABLE aggregated_releases AS
+            SELECT 
+                t.recording,
+                rg.release_date_year, rg.release_date_month, rg.release_date_day,
+                -- LIST(DISTINCT r.gid) as release_ids, -- all a recording's releases
+                LIST(DISTINCT rg.primary_release_id) as release_ids, -- all a recording's primary releases
+                LIST(DISTINCT rg.release_group_gid) as release_group_ids,
+            FROM track t
+            JOIN medium m ON t.medium = m.id
+            -- By joining on merged_release_groups, we only get info for primary releases
+            JOIN merged_release_groups rg ON m.release = rg.primary_release_id
+            GROUP BY t.recording, rg.release_date_year, rg.release_date_month, rg.release_date_day;
+
+            -- 4. Create the FINAL merged table (Fastest path)
+            CREATE TABLE IF NOT EXISTS merged_recordings AS
+            SELECT 
+                r.*,
+                ar.name as artist_name,
+                ar.refs as artist_refs,
+                aa.aliases as aliases,
+                ai.isrcs as isrcs,
+                rel.release_ids,
+                rel.release_group_ids,
+                rel.release_date_year, rel.release_date_month, rel.release_date_day,
+            FROM recording r
+            LEFT JOIN aggregated_artist_refs ar ON r.artist_credit = ar.artist_credit
+            LEFT JOIN aggregated_aliases aa ON r.id = aa.recording
+            LEFT JOIN aggregated_isrcs ai ON r.id = ai.recording
+            -- USE JOIN (Inner Join) instead of LEFT JOIN to filter recordings
+            -- that are not linked to a primary release in merged_release_groups
+            JOIN aggregated_releases rel ON r.id = rel.recording;
+
+            -- IMPORTANT: Free up memory immediately
+            DROP TABLE aggregated_aliases;
+            DROP TABLE aggregated_isrcs;
+            DROP TABLE aggregated_releases;
+            
+            DROP TABLE recording;
+            DROP TABLE recording_alias;
+            DROP TABLE isrc;
+        """.trimIndent()
+
+        Stopwatch.logDuration("Merge recording data") { statement.execute(mergedQuery) }
+
+        Stopwatch.logDuration("Deserialize recording data") { deserializeRecordings(statement).forEach { recording ->
+            consumer.mergedRecording(recording)
+        } }
+
+        consumer.mergingRecordingsDone()
+    }
+
+    protected open fun deserializeRecordings(statement: Statement): Iterator<Recording> {
+        val resultSet = statement.executeQuery("SELECT * FROM merged_recordings")
+
+        return ResultSetIterator(resultSet) { row ->
+            rowMapper.mapRecording(row)
+        }
+    }
+
+}

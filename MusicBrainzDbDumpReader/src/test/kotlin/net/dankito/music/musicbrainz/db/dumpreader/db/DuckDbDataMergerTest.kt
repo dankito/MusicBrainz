@@ -44,7 +44,7 @@ class DuckDbDataMergerTest {
 
     @Test
     fun mergeReleasesData() {
-        underTest.mergeDataForCopiedTable("release_unknown_country", connection, consumer)
+        underTest.mergeDataForCopiedTable("track", connection, consumer)
 
         assertThat(consumer.countReleases).isGreaterThanOrEqualTo(3_700_000L)
     }

@@ -10,6 +10,7 @@ import net.dankito.music.musicbrainz.db.dumpreader.model.ArtistRef
 import net.dankito.music.musicbrainz.db.dumpreader.model.ArtistType
 import net.dankito.music.musicbrainz.db.dumpreader.model.Gender
 import net.dankito.music.musicbrainz.db.dumpreader.model.LifeSpan
+import net.dankito.music.musicbrainz.db.dumpreader.model.Medium
 import net.dankito.music.musicbrainz.db.dumpreader.model.PartialDate
 import net.dankito.music.musicbrainz.db.dumpreader.model.Recording
 import net.dankito.music.musicbrainz.db.dumpreader.model.RecordingAlias
@@ -18,6 +19,7 @@ import net.dankito.music.musicbrainz.db.dumpreader.model.Release
 import net.dankito.music.musicbrainz.db.dumpreader.model.ReleasePackaging
 import net.dankito.music.musicbrainz.db.dumpreader.model.ReleaseType
 import net.dankito.music.musicbrainz.db.dumpreader.model.ReleaseVariant
+import net.dankito.music.musicbrainz.db.dumpreader.model.Track
 import org.duckdb.DuckDBStruct
 import java.sql.ResultSet
 import java.util.UUID
@@ -106,9 +108,39 @@ open class RowMapper {
         script = null, // TODO: add?
         barcode = null, // TODO: add?
 
-        media = emptyList(), // TODO
+        media = mapMedia(row),
         variants = mapReleaseVariants(row),
     )
+
+    protected open fun mapMedia(row: ResultSet): List<Medium> {
+        val sqlArray = row.getArray("media") ?: return emptyList()
+        val rawList = sqlArray.array as? Array<*> ?: return emptyList()
+
+        return rawList.filterIsInstance<DuckDBStruct>().map { it.map }.map { map ->
+            Medium(
+                position = (map["position"] as? Int),
+                formatId = map["formatId"] as? Int, // TODO: map to a value from medium_format table
+                name = map["name"] as? String,
+                tracks = mapTracks(map["tracks"])
+            )
+        }.sortedBy { it.position }
+    }
+
+    protected open fun mapTracks(tracksObj: Any?): List<Track> {
+        val rawList = (tracksObj as? Array<*>) ?: return emptyList()
+
+        return rawList.filterIsInstance<DuckDBStruct>().map { it.map }.map { map ->
+            Track(
+                artistName = map["artist_name"] as String,
+                title = map["title"] as String,
+
+                lengthMs = map["length"] as? Int,
+                position = map["position"] as? Int,
+                number = map["number"] as? String,
+                isDataTrack = map["is_data_track"] as? Boolean ?: false,
+            )
+        }.sortedBy { it.position }
+    }
 
     protected open fun mapReleaseVariants(row: ResultSet): List<ReleaseVariant> {
         val sqlArray = row.getArray("release_variants") ?: return emptyList()

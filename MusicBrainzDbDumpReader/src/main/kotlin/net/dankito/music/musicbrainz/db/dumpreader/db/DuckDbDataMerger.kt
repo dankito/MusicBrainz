@@ -17,10 +17,16 @@ open class DuckDbDataMerger(
     open fun mergeDataForCopiedTable(copiedTable: String, connection: Connection, consumer: MergedDataConsumer) {
         when (copiedTable) {
             "iso_3166_3" -> mergeArtistData(connection.createStatement(), consumer)
-            "release_unknown_country" -> mergeReleaseData(connection.createStatement(), consumer)
-            // merging release data takes appr. 45 s, deserializing release data 2:40 min, while copying track table
-            // takes appr. 6:50 min -> we can rely on that release data is merged and can be used by mapRecordingData() when we come to here
-            "track" -> mergeRecordingData(connection.createStatement(), consumer)
+            "track" -> {
+                // creates aggregated_artist_refs, which is also needed for mergeRecordingData()
+                // TODO: may create aggregated_artist_refs directly after artist_credit_name has been copied
+                //  (same for all_release_events after copying release_unknown_country and ranked_releases after copying release_group)
+                mergeReleaseData(connection.createStatement(), consumer)
+
+                // don't merge it async so that process waits till recordings are merged before closing Statement
+                mergeRecordingData(connection.createStatement(), consumer)
+            }
+
         }
     }
 
@@ -122,8 +128,6 @@ open class DuckDbDataMerger(
 
     protected open fun mergeReleaseData(statement: Statement, consumer: MergedDataConsumer) {
         val mergedQuery = """
-            DROP TABLE IF EXISTS merged_release_groups;
-            
             -- 1. Pre-aggregate Artist Refs (also used for recordings, so don't delete it afterwards)
             CREATE TEMP TABLE aggregated_artist_refs AS
             SELECT 
@@ -176,8 +180,45 @@ open class DuckDbDataMerger(
             LEFT JOIN release_group rg ON rg.id = r.release_group
             WHERE r.status = 1 -- Official releases only
             ORDER BY r.release_group, primary_rank ASC;
+
+            -- 4. Pre-aggregate tracks ONLY for primary releases
+            CREATE TEMP TABLE aggregated_tracks AS
+            SELECT 
+                t.medium,
+                LIST({
+                    'number': t.number,
+                    'position': t.position,
+                    'title': t.name,
+                    'length': t.length,
+                    'is_data_track': t.is_data_track,
+                    'artist_name': ar.name
+                }) as tracks -- do not order tracks by t.position, it would cost too much memory, sort them in Kotlin code
+            FROM track t
+            JOIN medium m ON t.medium = m.id
+            JOIN ranked_releases rr ON m.release = rr.release_id
+            LEFT JOIN aggregated_artist_refs ar ON t.artist_credit = ar.artist_credit
+            WHERE rr.primary_rank = 1  -- Only primary releases to filter unmerged tracks early
+            GROUP BY t.medium;
+
+            -- 5. Pre-aggregate media ONLY for primary releases
+            CREATE TEMP TABLE aggregated_media AS
+            SELECT 
+                m.release,
+                LIST({
+                    'position': m.position,
+                    'formatId': m.format,
+                    'name': m.name,
+                    'tracks': t.tracks
+                }) as media -- do not order media by m.position, it would cost too much memory, sort them in Kotlin code
+            FROM medium m
+            JOIN aggregated_tracks t ON m.id = t.medium
+            -- Only include media for releases we actually care about (primary ranks)
+            WHERE m.release IN (SELECT release_id FROM ranked_releases WHERE primary_rank = 1)
+            GROUP BY m.release;
             
-            -- 4. Create the final permanent table for groups
+            -- 6. Create the final permanent table for groups
+            DROP TABLE IF EXISTS merged_release_groups;
+            
             CREATE TABLE IF NOT EXISTS merged_release_groups AS
             WITH variants AS (
                 -- Pre-aggregate all releases per group into a sorted list
@@ -208,16 +249,20 @@ open class DuckDbDataMerger(
                 rr_primary.release_date_month,
                 rr_primary.release_date_day,
                 rg.comment as disambiguation,
-                v.release_variants
+                v.release_variants,
+                m.media,
             FROM release_group rg
             JOIN ranked_releases rr_primary ON rg.id = rr_primary.release_group
             LEFT JOIN aggregated_artist_refs ar ON rg.artist_credit = ar.artist_credit
             LEFT JOIN variants v ON rg.id = v.release_group
+            LEFT JOIN aggregated_media m ON rr_primary.release_id = m.release
             WHERE rr_primary.primary_rank = 1;
 
             -- Free up memory immediately
             DROP TABLE all_release_events;
             DROP TABLE ranked_releases;
+            DROP TABLE aggregated_tracks;
+            DROP TABLE aggregated_media;
         """
 
         Stopwatch.logDuration("Merge release data") { statement.execute(mergedQuery) }

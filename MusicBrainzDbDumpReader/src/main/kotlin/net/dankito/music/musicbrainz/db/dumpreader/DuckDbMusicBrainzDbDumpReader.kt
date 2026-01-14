@@ -4,6 +4,8 @@ import net.codinux.log.logger
 import net.codinux.util.stopwatch.Stopwatch
 import net.dankito.music.musicbrainz.db.dumpreader.db.DatabaseTableCreator
 import net.dankito.music.musicbrainz.db.dumpreader.db.DuckDbDataMerger
+import net.dankito.music.musicbrainz.db.dumpreader.db.DuckDbMergedDataDeserializer
+import net.dankito.music.musicbrainz.db.dumpreader.db.MergedDataListener
 import net.dankito.music.musicbrainz.db.dumpreader.serialization.MergedDataConsumer
 import org.apache.commons.compress.archivers.tar.TarArchiveInputStream
 import org.apache.commons.compress.compressors.bzip2.BZip2CompressorInputStream
@@ -49,6 +51,8 @@ open class DuckDbMusicBrainzDbDumpReader(
 
     open fun readCoreDbDump(coreDbDump: InputStream, outputDirectory: Path, consumer: MergedDataConsumer) {
         val connection = DriverManager.getConnection("jdbc:duckdb:${outputDirectory.absolutePathString()}/musicbrainz_local.db")
+        val listener = DuckDbMergedDataDeserializer(consumer)
+
         connection.createStatement().use { stmt ->
             // 1. Create the tables (Simplified for DuckDB compatibility)
             createTables(stmt)
@@ -60,7 +64,7 @@ open class DuckDbMusicBrainzDbDumpReader(
                     copyToTable(stmt, entry, stream)
 
                     // 3. Join the data for artists, recordings and releases async when all their required tables are copied
-                    mergeDataForCopiedTable(entry, connection, consumer)
+                    mergeDataForCopiedTable(entry, connection, listener)
                 }
             }
 
@@ -69,8 +73,8 @@ open class DuckDbMusicBrainzDbDumpReader(
         }
     }
 
-    protected open fun mergeDataForCopiedTable(copiedTable: String, connection: Connection, consumer: MergedDataConsumer) =
-        dataMerger.mergeDataForCopiedTable(copiedTable, connection, consumer)
+    protected open fun mergeDataForCopiedTable(copiedTable: String, connection: Connection, listener: MergedDataListener) =
+        dataMerger.mergeDataForCopiedTable(copiedTable, connection, listener)
 
 
     protected open fun copyToTable(stmt: Statement, tableName: String, stream: InputStream) {

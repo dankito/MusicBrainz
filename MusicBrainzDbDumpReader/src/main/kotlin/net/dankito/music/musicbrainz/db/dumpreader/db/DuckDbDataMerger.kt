@@ -1,10 +1,6 @@
 package net.dankito.music.musicbrainz.db.dumpreader.db
 
-import net.dankito.music.musicbrainz.db.dumpreader.serialization.MergedDataConsumer
 import net.dankito.music.musicbrainz.db.dumpreader.model.Area
-import net.dankito.music.musicbrainz.db.dumpreader.model.Artist
-import net.dankito.music.musicbrainz.db.dumpreader.model.Recording
-import net.dankito.music.musicbrainz.db.dumpreader.model.Release
 import java.sql.Connection
 import java.sql.Statement
 
@@ -12,29 +8,28 @@ open class DuckDbDataMerger(
     protected val rowMapper: RowMapper = RowMapper(),
 ) {
 
-
-    open fun mergeDataForCopiedTable(copiedTable: String, connection: Connection, consumer: MergedDataConsumer) {
+    open fun mergeDataForCopiedTable(copiedTable: String, connection: Connection, listener: MergedDataListener) {
         when (copiedTable) {
-            "iso_3166_3" -> mergeArtistData(connection, consumer)
+            "iso_3166_3" -> mergeArtistData(connection, listener)
             "track" -> {
                 // creates aggregated_artist_refs, which is also needed for mergeRecordingData()
                 // TODO: may create aggregated_artist_refs directly after artist_credit_name has been copied
                 //  (same for all_release_events after copying release_unknown_country and ranked_releases after copying release_group)
-                mergeReleaseData(connection, consumer)
+                mergeReleaseData(connection, listener)
 
                 // don't merge it async so that process waits till recordings are merged before closing Statement
-                mergeRecordingData(connection, consumer)
+                mergeRecordingData(connection, listener)
             }
 
         }
     }
 
 
-    protected open fun mergeArtistData(connection: Connection, consumer: MergedDataConsumer) {
+    protected open fun mergeArtistData(connection: Connection, listener: MergedDataListener) {
         // there are 119,793 areas in db - this should be small enough to fit into memory
         val areas = mergeIsoCodesIntoArea(connection)
 
-        mergeArtistData(connection, consumer, areas)
+        mergeArtistData(connection, listener, areas)
     }
 
     protected open fun mergeIsoCodesIntoArea(connection: Connection): Map<Long, Area> {
@@ -81,7 +76,7 @@ open class DuckDbDataMerger(
     }
 
 
-    protected open fun mergeArtistData(connection: Connection, consumer: MergedDataConsumer, areas: Map<Long, Area>) {
+    protected open fun mergeArtistData(connection: Connection, listener: MergedDataListener, areas: Map<Long, Area>) {
         val mergeQuery = """
             UPDATE artist
             SET aliases = (
@@ -108,25 +103,11 @@ open class DuckDbDataMerger(
             statement.execute(mergeQuery)
         }
 
-        connection.newStatement("Deserialize artists") { statement ->
-            deserializeArtists(statement, areas).forEach { artist ->
-                consumer.mergedArtist(artist)
-            }
-        }
-
-        consumer.mergingArtistsDone()
-    }
-
-    protected open fun deserializeArtists(statement: Statement, areas: Map<Long, Area>): Iterator<Artist> {
-        val resultSet = statement.executeQuery("SELECT * FROM artist")
-
-        return ResultSetIterator(resultSet) { row ->
-            rowMapper.mapArtist(row, areas)
-        }
+        listener.mergedArtistData(connection, areas)
     }
 
 
-    protected open fun mergeReleaseData(connection: Connection, consumer: MergedDataConsumer) {
+    protected open fun mergeReleaseData(connection: Connection, listener: MergedDataListener) {
         val mergedQuery = """
             -- 1. Pre-aggregate Artist Refs (also used for recordings, so don't delete it afterwards)
             CREATE TEMP TABLE aggregated_artist_refs AS
@@ -272,30 +253,13 @@ open class DuckDbDataMerger(
             DROP TABLE aggregated_media;
         """
 
-        connection.newStatement("Merge release data") { statement ->
-            statement.execute(mergedQuery)
-        }
+        connection.newStatement("Merge release data") { it.execute(mergedQuery) }
 
-
-        connection.newStatement("Deserialize releases") { readStatement ->
-            deserializeReleases(readStatement).forEach { release ->
-                consumer.mergedRelease(release)
-            }
-        }
-
-        consumer.mergingReleasesDone()
-    }
-
-    protected open fun deserializeReleases(statement: Statement): Iterator<Release> {
-        val resultSet = statement.executeQuery("SELECT * FROM merged_release_groups")
-
-        return ResultSetIterator(resultSet) { row ->
-            rowMapper.mapRelease(row)
-        }
+        listener.mergedReleaseData(connection)
     }
 
 
-    protected open fun mergeRecordingData(connection: Connection, consumer: MergedDataConsumer) {
+    protected open fun mergeRecordingData(connection: Connection, listener: MergedDataListener) {
         val mergedQuery = """
             -- 1. Pre-aggregate Aliases
             CREATE TEMP TABLE aggregated_aliases AS
@@ -355,23 +319,9 @@ open class DuckDbDataMerger(
             DROP TABLE aggregated_releases;
         """.trimIndent()
 
-        connection.newStatement("Merge recording data") { statement ->
-            statement.execute(mergedQuery)
-        }
+        connection.newStatement("Merge recording data") { it.execute(mergedQuery) }
 
-        connection.newStatement("Deserialize recording data") { statement -> deserializeRecordings(statement).forEach { recording ->
-            consumer.mergedRecording(recording)
-        } }
-
-        consumer.mergingRecordingsDone()
-    }
-
-    protected open fun deserializeRecordings(statement: Statement): Iterator<Recording> {
-        val resultSet = statement.executeQuery("SELECT * FROM merged_recordings")
-
-        return ResultSetIterator(resultSet) { row ->
-            rowMapper.mapRecording(row)
-        }
+        listener.mergedRecordingData(connection)
     }
 
 }

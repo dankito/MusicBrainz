@@ -69,9 +69,6 @@ open class DuckDbDataMerger(
         connection.newStatement { it.execute(mergeQuery) }
 
         return connection.newStatement { statement ->
-            // the ISO-2 and -3 tables can now be removed, but iso_3166_1 is still needed for merging releases
-            statement.execute("DROP TABLE iso_3166_2; DROP TABLE iso_3166_3;")
-
             deserializeAreas(statement)
         }
     }
@@ -110,7 +107,6 @@ open class DuckDbDataMerger(
 
         connection.newStatement("Merge artists") { statement ->
             statement.execute(mergeQuery)
-            statement.execute("DROP TABLE artist_alias;")
         }
 
         connection.newStatement("Deserialize artists") { statement ->
@@ -302,8 +298,6 @@ open class DuckDbDataMerger(
 
     protected open fun mergeRecordingData(connection: Connection, consumer: MergedDataConsumer) {
         val mergedQuery = """
-            DROP TABLE IF EXISTS merged_recordings;
-
             -- 1. Pre-aggregate Aliases
             CREATE TEMP TABLE aggregated_aliases AS
             SELECT 
@@ -336,6 +330,8 @@ open class DuckDbDataMerger(
             GROUP BY t.recording, rg.release_date_year, rg.release_date_month, rg.release_date_day;
 
             -- 4. Create the FINAL merged table (Fastest path)
+            DROP TABLE IF EXISTS merged_recordings;
+
             CREATE TABLE IF NOT EXISTS merged_recordings AS
             SELECT 
                 r.*,
@@ -358,10 +354,6 @@ open class DuckDbDataMerger(
             DROP TABLE aggregated_aliases;
             DROP TABLE aggregated_isrcs;
             DROP TABLE aggregated_releases;
-            
-            DROP TABLE recording;
-            DROP TABLE recording_alias;
-            DROP TABLE isrc;
         """.trimIndent()
 
         connection.newStatement("Merge recording data") { statement ->

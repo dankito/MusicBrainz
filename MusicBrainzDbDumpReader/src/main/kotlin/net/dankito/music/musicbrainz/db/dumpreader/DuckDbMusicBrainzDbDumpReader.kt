@@ -6,7 +6,7 @@ import net.dankito.music.musicbrainz.db.dumpreader.db.DatabaseTableCreator
 import net.dankito.music.musicbrainz.db.dumpreader.db.DuckDbDataMerger
 import net.dankito.music.musicbrainz.db.dumpreader.db.DuckDbMergedDataDeserializer
 import net.dankito.music.musicbrainz.db.dumpreader.db.MergedDataListener
-import net.dankito.music.musicbrainz.db.dumpreader.serialization.MergedDataConsumer
+import net.dankito.music.musicbrainz.db.dumpreader.serialization.DeserializedDataConsumer
 import org.apache.commons.compress.archivers.tar.TarArchiveInputStream
 import org.apache.commons.compress.compressors.bzip2.BZip2CompressorInputStream
 import java.io.BufferedInputStream
@@ -49,7 +49,7 @@ open class DuckDbMusicBrainzDbDumpReader(
     protected val log by logger()
 
 
-    open fun readCoreDbDump(coreDbDump: InputStream, outputDirectory: Path, consumer: MergedDataConsumer) {
+    open fun readCoreDbDump(coreDbDump: InputStream, outputDirectory: Path, consumer: DeserializedDataConsumer) {
         val connection = DriverManager.getConnection("jdbc:duckdb:${outputDirectory.absolutePathString()}/musicbrainz_local.db")
         val listener = DuckDbMergedDataDeserializer(consumer)
 

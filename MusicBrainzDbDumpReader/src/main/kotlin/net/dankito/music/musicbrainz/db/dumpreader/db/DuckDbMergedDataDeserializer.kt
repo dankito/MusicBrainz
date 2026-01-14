@@ -4,13 +4,13 @@ import net.dankito.music.musicbrainz.db.dumpreader.model.Area
 import net.dankito.music.musicbrainz.db.dumpreader.model.Artist
 import net.dankito.music.musicbrainz.db.dumpreader.model.Recording
 import net.dankito.music.musicbrainz.db.dumpreader.model.Release
-import net.dankito.music.musicbrainz.db.dumpreader.serialization.MergedDataConsumer
+import net.dankito.music.musicbrainz.db.dumpreader.serialization.DeserializedDataConsumer
 import java.sql.Connection
 import java.sql.Statement
 import kotlin.collections.forEach
 
 open class DuckDbMergedDataDeserializer(
-    protected val consumer: MergedDataConsumer,
+    protected val consumer: DeserializedDataConsumer,
     protected val rowMapper: RowMapper = RowMapper(),
 ) : MergedDataListener {
 

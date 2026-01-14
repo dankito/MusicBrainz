@@ -4,7 +4,7 @@ import java.io.Closeable
 import java.nio.file.Path
 import kotlin.io.path.outputStream
 
-abstract class FileWritingMergedDataConsumer(outputDir: Path, fileExtension: String) : MergedDataConsumer, Closeable {
+abstract class FileWritingDeserializedDataConsumer(outputDir: Path, fileExtension: String) : DeserializedDataConsumer, Closeable {
 
     private val artistFileLazy = lazy { outputDir.resolve("artists.$fileExtension").outputStream().buffered() }
     protected val artistFile by artistFileLazy

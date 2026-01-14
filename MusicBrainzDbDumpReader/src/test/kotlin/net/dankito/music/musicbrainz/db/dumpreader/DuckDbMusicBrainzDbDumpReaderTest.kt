@@ -2,7 +2,7 @@ package net.dankito.music.musicbrainz.db.dumpreader
 
 import assertk.assertThat
 import assertk.assertions.isGreaterThanOrEqualTo
-import net.dankito.music.musicbrainz.db.dumpreader.test.CountingMergedDataConsumer
+import net.dankito.music.musicbrainz.db.dumpreader.test.CountingDeserializedDataConsumer
 import net.dankito.music.musicbrainz.db.dumpreader.test.TestData
 import kotlin.io.path.inputStream
 import kotlin.test.Test
@@ -20,7 +20,7 @@ class DuckDbMusicBrainzDbDumpReaderTest {
 
     @Test
     fun readCoreDbDump() {
-        val consumer = CountingMergedDataConsumer()
+        val consumer = CountingDeserializedDataConsumer()
 
         underTest.readCoreDbDump(CoreDbDumpTarArchive.inputStream(), OutputDirectory, consumer)
 

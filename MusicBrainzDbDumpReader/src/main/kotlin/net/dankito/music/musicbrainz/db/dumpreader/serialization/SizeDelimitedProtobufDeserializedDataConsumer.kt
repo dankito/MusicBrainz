@@ -11,7 +11,7 @@ import java.nio.ByteBuffer
 import java.nio.file.Path
 
 @OptIn(ExperimentalSerializationApi::class)
-class SizeDelimitedProtobufMergedDataConsumer(outputDir: Path) : FileWritingMergedDataConsumer(outputDir, "bin"), MergedDataConsumer {
+class SizeDelimitedProtobufDeserializedDataConsumer(outputDir: Path) : FileWritingDeserializedDataConsumer(outputDir, "bin"), DeserializedDataConsumer {
 
     private val protoBuf = ProtoBuf {
 

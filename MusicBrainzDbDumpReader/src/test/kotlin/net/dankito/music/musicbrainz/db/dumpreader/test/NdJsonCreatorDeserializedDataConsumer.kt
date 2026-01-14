@@ -9,7 +9,7 @@ import java.io.Closeable
 import java.nio.file.Path
 import kotlin.io.path.outputStream
 
-class NdJsonCreatorMergedDataConsumer(outputDir: Path) : CountingMergedDataConsumer(), Closeable {
+class NdJsonCreatorDeserializedDataConsumer(outputDir: Path) : CountingDeserializedDataConsumer(), Closeable {
 
     private val artistFileLazy = lazy { outputDir.resolve("artists.ndjson").outputStream().bufferedWriter() }
     private val artistFile by artistFileLazy

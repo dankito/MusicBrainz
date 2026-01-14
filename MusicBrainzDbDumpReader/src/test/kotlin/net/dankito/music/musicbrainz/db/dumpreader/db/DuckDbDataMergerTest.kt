@@ -2,8 +2,8 @@ package net.dankito.music.musicbrainz.db.dumpreader.db
 
 import assertk.assertThat
 import assertk.assertions.isGreaterThanOrEqualTo
-import net.dankito.music.musicbrainz.db.dumpreader.serialization.SizeDelimitedProtobufMergedDataConsumer
-import net.dankito.music.musicbrainz.db.dumpreader.test.CountingMergedDataConsumerWrapper
+import net.dankito.music.musicbrainz.db.dumpreader.serialization.SizeDelimitedProtobufDeserializedDataConsumer
+import net.dankito.music.musicbrainz.db.dumpreader.test.CountingDeserializedDataConsumerWrapper
 import net.dankito.music.musicbrainz.db.dumpreader.test.TestData
 import java.io.Closeable
 import java.sql.DriverManager
@@ -18,9 +18,9 @@ class DuckDbDataMergerTest {
     }
 
 
-    private val actualConsumer = SizeDelimitedProtobufMergedDataConsumer(OutputDirectory)
+    private val actualConsumer = SizeDelimitedProtobufDeserializedDataConsumer(OutputDirectory)
 
-    private val consumer = CountingMergedDataConsumerWrapper(actualConsumer)
+    private val consumer = CountingDeserializedDataConsumerWrapper(actualConsumer)
 
     private val connection = DriverManager.getConnection("jdbc:duckdb:${OutputDirectory.absolutePathString()}/musicbrainz_local.db")
 

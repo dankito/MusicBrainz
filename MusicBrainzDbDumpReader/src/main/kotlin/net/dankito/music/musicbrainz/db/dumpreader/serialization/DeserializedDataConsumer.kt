@@ -4,7 +4,7 @@ import net.dankito.music.musicbrainz.db.dumpreader.model.Artist
 import net.dankito.music.musicbrainz.db.dumpreader.model.Recording
 import net.dankito.music.musicbrainz.db.dumpreader.model.Release
 
-interface MergedDataConsumer {
+interface DeserializedDataConsumer {
 
     fun mergedArtist(artist: Artist)
 

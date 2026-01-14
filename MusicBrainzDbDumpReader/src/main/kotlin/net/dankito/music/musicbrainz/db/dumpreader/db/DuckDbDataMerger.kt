@@ -1,6 +1,5 @@
 package net.dankito.music.musicbrainz.db.dumpreader.db
 
-import net.codinux.util.stopwatch.Stopwatch
 import net.dankito.music.musicbrainz.db.dumpreader.serialization.MergedDataConsumer
 import net.dankito.music.musicbrainz.db.dumpreader.model.Area
 import net.dankito.music.musicbrainz.db.dumpreader.model.Artist
@@ -374,13 +373,5 @@ open class DuckDbDataMerger(
             rowMapper.mapRecording(row)
         }
     }
-
-
-    fun <T> Connection.newStatement(actionName: String, action: (Statement) -> T) = Stopwatch.logDuration(actionName) {
-        newStatement(action)
-    }
-
-    fun <T> Connection.newStatement(action: (Statement) -> T) =
-        this.createStatement().use(action)
 
 }

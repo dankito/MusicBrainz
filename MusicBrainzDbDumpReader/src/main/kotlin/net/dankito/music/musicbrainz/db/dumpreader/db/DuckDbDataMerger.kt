@@ -16,29 +16,29 @@ open class DuckDbDataMerger(
 
     open fun mergeDataForCopiedTable(copiedTable: String, connection: Connection, consumer: MergedDataConsumer) {
         when (copiedTable) {
-            "iso_3166_3" -> mergeArtistData(connection.createStatement(), consumer)
+            "iso_3166_3" -> mergeArtistData(connection, consumer)
             "track" -> {
                 // creates aggregated_artist_refs, which is also needed for mergeRecordingData()
                 // TODO: may create aggregated_artist_refs directly after artist_credit_name has been copied
                 //  (same for all_release_events after copying release_unknown_country and ranked_releases after copying release_group)
-                mergeReleaseData(connection.createStatement(), consumer)
+                mergeReleaseData(connection, consumer)
 
                 // don't merge it async so that process waits till recordings are merged before closing Statement
-                mergeRecordingData(connection.createStatement(), consumer)
+                mergeRecordingData(connection, consumer)
             }
 
         }
     }
 
 
-    protected open fun mergeArtistData(statement: Statement, consumer: MergedDataConsumer) {
+    protected open fun mergeArtistData(connection: Connection, consumer: MergedDataConsumer) {
         // there are 119,793 areas in db - this should be small enough to fit into memory
-        val areas = mergeIsoCodesIntoArea(statement)
+        val areas = mergeIsoCodesIntoArea(connection)
 
-        mergeArtistData(statement, consumer, areas)
+        mergeArtistData(connection, consumer, areas)
     }
 
-    protected open fun mergeIsoCodesIntoArea(statement: Statement): Map<Long, Area> {
+    protected open fun mergeIsoCodesIntoArea(connection: Connection): Map<Long, Area> {
         /**
          * AI's recommendation is to first stream the data from the .tar.bzip2 to the iso tables and then merge it into
          * area table in one statement:
@@ -66,12 +66,14 @@ open class DuckDbDataMerger(
             WHERE area.id = iso.area AND area.iso_code IS NULL;
         """.trimIndent()
 
-        statement.execute(mergeQuery)
+        connection.newStatement { it.execute(mergeQuery) }
 
-        // the ISO-2 and -3 tables can now be removed, but iso_3166_1 is still needed for merging releases
-        statement.execute("DROP TABLE iso_3166_2; DROP TABLE iso_3166_3;")
+        return connection.newStatement { statement ->
+            // the ISO-2 and -3 tables can now be removed, but iso_3166_1 is still needed for merging releases
+            statement.execute("DROP TABLE iso_3166_2; DROP TABLE iso_3166_3;")
 
-        return deserializeAreas(statement)
+            deserializeAreas(statement)
+        }
     }
 
     protected open fun deserializeAreas(statement: Statement): Map<Long, Area> {
@@ -83,7 +85,7 @@ open class DuckDbDataMerger(
     }
 
 
-    protected open fun mergeArtistData(statement: Statement, consumer: MergedDataConsumer, areas: Map<Long, Area>) {
+    protected open fun mergeArtistData(connection: Connection, consumer: MergedDataConsumer, areas: Map<Long, Area>) {
         val mergeQuery = """
             UPDATE artist
             SET aliases = (
@@ -106,13 +108,16 @@ open class DuckDbDataMerger(
             );
         """.trimIndent()
 
-        Stopwatch.logDuration("Merge artists") { statement.execute(mergeQuery) }
+        connection.newStatement("Merge artists") { statement ->
+            statement.execute(mergeQuery)
+            statement.execute("DROP TABLE artist_alias;")
+        }
 
-        statement.execute("DROP TABLE artist_alias;")
-
-        Stopwatch.logDuration("Deserialize artists") { deserializeArtists(statement, areas).forEach { artist ->
-            consumer.mergedArtist(artist)
-        } }
+        connection.newStatement("Deserialize artists") { statement ->
+            deserializeArtists(statement, areas).forEach { artist ->
+                consumer.mergedArtist(artist)
+            }
+        }
 
         consumer.mergingArtistsDone()
     }
@@ -126,7 +131,7 @@ open class DuckDbDataMerger(
     }
 
 
-    protected open fun mergeReleaseData(statement: Statement, consumer: MergedDataConsumer) {
+    protected open fun mergeReleaseData(connection: Connection, consumer: MergedDataConsumer) {
         val mergedQuery = """
             -- 1. Pre-aggregate Artist Refs (also used for recordings, so don't delete it afterwards)
             CREATE TEMP TABLE aggregated_artist_refs AS
@@ -272,11 +277,16 @@ open class DuckDbDataMerger(
             DROP TABLE aggregated_media;
         """
 
-        Stopwatch.logDuration("Merge release data") { statement.execute(mergedQuery) }
+        connection.newStatement("Merge release data") { statement ->
+            statement.execute(mergedQuery)
+        }
 
-        Stopwatch.logDuration("Deserialize releases") { deserializeReleases(statement).forEach { release ->
-            consumer.mergedRelease(release)
-        } }
+
+        connection.newStatement("Deserialize releases") { readStatement ->
+            deserializeReleases(readStatement).forEach { release ->
+                consumer.mergedRelease(release)
+            }
+        }
 
         consumer.mergingReleasesDone()
     }
@@ -290,7 +300,7 @@ open class DuckDbDataMerger(
     }
 
 
-    protected open fun mergeRecordingData(statement: Statement, consumer: MergedDataConsumer) {
+    protected open fun mergeRecordingData(connection: Connection, consumer: MergedDataConsumer) {
         val mergedQuery = """
             DROP TABLE IF EXISTS merged_recordings;
 
@@ -354,9 +364,11 @@ open class DuckDbDataMerger(
             DROP TABLE isrc;
         """.trimIndent()
 
-        Stopwatch.logDuration("Merge recording data") { statement.execute(mergedQuery) }
+        connection.newStatement("Merge recording data") { statement ->
+            statement.execute(mergedQuery)
+        }
 
-        Stopwatch.logDuration("Deserialize recording data") { deserializeRecordings(statement).forEach { recording ->
+        connection.newStatement("Deserialize recording data") { statement -> deserializeRecordings(statement).forEach { recording ->
             consumer.mergedRecording(recording)
         } }
 
@@ -370,5 +382,13 @@ open class DuckDbDataMerger(
             rowMapper.mapRecording(row)
         }
     }
+
+
+    fun <T> Connection.newStatement(actionName: String, action: (Statement) -> T) = Stopwatch.logDuration(actionName) {
+        newStatement(action)
+    }
+
+    fun <T> Connection.newStatement(action: (Statement) -> T) =
+        this.createStatement().use(action)
 
 }

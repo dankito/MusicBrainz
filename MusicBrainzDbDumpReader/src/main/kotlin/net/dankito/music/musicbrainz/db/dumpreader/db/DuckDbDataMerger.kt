@@ -132,11 +132,18 @@ open class DuckDbDataMerger(
             CREATE TEMP TABLE aggregated_artist_refs AS
             SELECT 
                 acn.artist_credit,
-                a.name,
-                LIST({'name': acn.name, 'artist_gid': a.gid, 'type': a.type, 'disambiguation': a.comment} ORDER BY acn.position) as refs
+                -- Use ANY_VALUE for the display name, as it's the same for all rows of this credit
+                ANY_VALUE(ac.name) as name,
+                LIST({
+                    'name': acn.name, 
+                    'artist_gid': a.gid, 
+                    'type': a.type, 
+                    'disambiguation': a.comment
+                } ORDER BY acn.position) as refs
             FROM artist_credit_name acn
             JOIN artist a ON acn.artist = a.id
-            GROUP BY acn.artist_credit, a.name;
+            JOIN artist_credit ac ON acn.artist_credit = ac.id
+            GROUP BY acn.artist_credit;
             
             -- 2. Combine known and unknown release events once
             CREATE TEMP TABLE all_release_events AS

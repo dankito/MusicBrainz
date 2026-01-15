@@ -147,7 +147,11 @@ open class DuckDbDataMerger(
                 r.packaging,
                 ROW_NUMBER() OVER (
                     PARTITION BY r.release_group 
-                    ORDER BY re.date_year ASC, re.date_month ASC, re.date_day ASC,
+                    ORDER BY 
+                         -- Sort by date (sort nulls last)
+                         re.date_year ASC NULLS LAST, 
+                         re.date_month ASC NULLS LAST, 
+                         re.date_day ASC NULLS LAST,
                          -- prefer releases with same artist_credit as release_group; e.g. 'Under Pressure' has one release for 'Queen' only, prefer the ones with 'Queen & David Bowie'
                          case WHEN r.artist_credit = rg.artist_credit THEN 0 ELSE 1 END ASC,
                          -- prefer worldwide releases to releases in artist's country
@@ -166,7 +170,8 @@ open class DuckDbDataMerger(
             LEFT JOIN artist_credit_name acn ON r.artist_credit = acn.artist_credit AND acn.position = 0 -- Ensures only the primary artist is joined
             LEFT JOIN artist artist ON acn.artist = artist.id
             LEFT JOIN release_group rg ON rg.id = r.release_group
-            WHERE r.status = 1 -- Official releases only
+            -- Official releases only; there are 373.479 release groups without an official release
+            WHERE r.status = 1 
             ORDER BY r.release_group, primary_rank ASC;
 
             -- 4. Pre-aggregate tracks ONLY for primary releases

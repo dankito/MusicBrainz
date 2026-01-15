@@ -204,6 +204,8 @@ open class DuckDbDataMerger(
             WHERE m.release IN (SELECT release_id FROM ranked_releases WHERE primary_rank = 1)
             GROUP BY m.release;
             
+            DROP TABLE aggregated_tracks;
+            
             -- 6. Create the final permanent table for groups
             DROP TABLE IF EXISTS merged_release_groups;
             
@@ -249,7 +251,6 @@ open class DuckDbDataMerger(
             -- Free up memory immediately
             DROP TABLE all_release_events;
             DROP TABLE ranked_releases;
-            DROP TABLE aggregated_tracks;
             DROP TABLE aggregated_media;
         """
 

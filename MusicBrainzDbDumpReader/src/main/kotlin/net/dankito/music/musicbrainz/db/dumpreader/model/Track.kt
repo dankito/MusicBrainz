@@ -19,7 +19,8 @@ data class Track(
      * The "label" on the cover (e.g., "A1", "01", "12").
      */
     @ProtoNumber(5) val number: String? = null,
-    @ProtoNumber(6) val isDataTrack: Boolean = false,
+    @ProtoNumber(6) val recordingId: String? = null,
+    @ProtoNumber(7) val isDataTrack: Boolean = false,
 ) {
     override fun toString() = "${number.orEmpty()} $artistName - $title"
 }

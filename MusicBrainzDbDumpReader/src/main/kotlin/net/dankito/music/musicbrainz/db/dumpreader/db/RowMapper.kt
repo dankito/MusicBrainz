@@ -137,6 +137,7 @@ open class RowMapper {
                 lengthMs = map["length"] as? Int,
                 position = map["position"] as? Int,
                 number = map["number"] as? String,
+                recordingId = (map["recording_id"] as? UUID)?.toString(),
                 isDataTrack = map["is_data_track"] as? Boolean ?: false,
             )
         }.sortedBy { it.position }

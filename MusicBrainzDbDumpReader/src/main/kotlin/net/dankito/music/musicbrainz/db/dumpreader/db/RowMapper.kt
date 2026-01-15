@@ -1,28 +1,11 @@
 package net.dankito.music.musicbrainz.db.dumpreader.db
 
 import net.dankito.music.musicbrainz.db.dumpreader.core.entity.ReleasePrimaryType
-import net.dankito.music.musicbrainz.db.dumpreader.model.Area
-import net.dankito.music.musicbrainz.db.dumpreader.model.AreaType
-import net.dankito.music.musicbrainz.db.dumpreader.model.Artist
-import net.dankito.music.musicbrainz.db.dumpreader.model.ArtistAlias
-import net.dankito.music.musicbrainz.db.dumpreader.model.ArtistAliasType
-import net.dankito.music.musicbrainz.db.dumpreader.model.ArtistRef
-import net.dankito.music.musicbrainz.db.dumpreader.model.ArtistType
-import net.dankito.music.musicbrainz.db.dumpreader.model.Gender
-import net.dankito.music.musicbrainz.db.dumpreader.model.LifeSpan
-import net.dankito.music.musicbrainz.db.dumpreader.model.Medium
-import net.dankito.music.musicbrainz.db.dumpreader.model.PartialDate
-import net.dankito.music.musicbrainz.db.dumpreader.model.Recording
-import net.dankito.music.musicbrainz.db.dumpreader.model.RecordingAlias
-import net.dankito.music.musicbrainz.db.dumpreader.model.RecordingAliasType
-import net.dankito.music.musicbrainz.db.dumpreader.model.Release
-import net.dankito.music.musicbrainz.db.dumpreader.model.ReleasePackaging
-import net.dankito.music.musicbrainz.db.dumpreader.model.ReleaseType
-import net.dankito.music.musicbrainz.db.dumpreader.model.ReleaseVariant
-import net.dankito.music.musicbrainz.db.dumpreader.model.Track
+import net.dankito.music.musicbrainz.db.dumpreader.model.*
+import org.duckdb.DuckDBArray
 import org.duckdb.DuckDBStruct
 import java.sql.ResultSet
-import java.util.UUID
+import java.util.*
 
 open class RowMapper {
 
@@ -108,11 +91,12 @@ open class RowMapper {
         script = null, // TODO: add?
         barcode = null, // TODO: add?
 
-        media = mapMedia(row),
+        // media are now retrieved from aggregated_media table in an extra step in DuckDbMergedDataDeserializer.deserializeReleases()
+        media = emptyList(), // mapMedia(row),
         variants = mapReleaseVariants(row),
     )
 
-    protected open fun mapMedia(row: ResultSet): List<Medium> {
+    open fun mapMedia(row: ResultSet): List<Medium> {
         val sqlArray = row.getArray("media") ?: return emptyList()
         val rawList = sqlArray.array as? Array<*> ?: return emptyList()
 
@@ -121,13 +105,13 @@ open class RowMapper {
                 position = (map["position"] as? Int),
                 formatId = map["formatId"] as? Int, // TODO: map to a value from medium_format table
                 name = map["name"] as? String,
-                tracks = mapTracks(map["tracks"])
+                tracks = mapTracks(map["tracks"] as? DuckDBArray)
             )
         }.sortedBy { it.position }
     }
 
-    protected open fun mapTracks(tracksObj: Any?): List<Track> {
-        val rawList = (tracksObj as? Array<*>) ?: return emptyList()
+    protected open fun mapTracks(tracksObj: java.sql.Array?): List<Track> {
+        val rawList = (tracksObj?.array as? Array<*>) ?: return emptyList()
 
         return rawList.filterIsInstance<DuckDBStruct>().map { it.map }.map { map ->
             Track(

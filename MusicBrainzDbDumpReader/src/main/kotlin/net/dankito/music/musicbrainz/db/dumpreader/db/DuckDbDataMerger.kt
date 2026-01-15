@@ -242,23 +242,22 @@ open class DuckDbDataMerger(
                 rr_primary.release_date_day,
                 rg.comment as disambiguation,
                 v.release_variants,
-                m.media,
             FROM release_group rg
             JOIN ranked_releases rr_primary ON rg.id = rr_primary.release_group
             LEFT JOIN aggregated_artist_refs ar ON rg.artist_credit = ar.artist_credit
             LEFT JOIN variants v ON rg.id = v.release_group
-            LEFT JOIN aggregated_media m ON rr_primary.release_id = m.release
             WHERE rr_primary.primary_rank = 1;
 
             -- Free up memory immediately
             DROP TABLE all_release_events;
             DROP TABLE ranked_releases;
-            DROP TABLE aggregated_media;
         """
 
         connection.newStatement("Merge release data") { it.execute(mergedQuery) }
 
         listener.mergedReleaseData(connection)
+
+        connection.newStatement { it.execute("DROP TABLE aggregated_media;") } // we are joining it with merged_release_groups in mergeReleaseData()
     }
 
 

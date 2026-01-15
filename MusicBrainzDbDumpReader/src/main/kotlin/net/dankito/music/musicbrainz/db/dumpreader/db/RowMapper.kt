@@ -92,7 +92,7 @@ open class RowMapper {
         barcode = null, // TODO: add?
 
         // media are now retrieved from aggregated_media table in an extra step in DuckDbMergedDataDeserializer.deserializeReleases()
-        media = emptyList(), // mapMedia(row),
+        media = emptyList(),
         variants = mapReleaseVariants(row),
     )
 
@@ -106,7 +106,7 @@ open class RowMapper {
                 // little optimization of the ProtoBuf model: If there's only one medium, set position to null.
                 position = if (releaseMaps.size == 1) null else (map["position"] as? Int),
                 formatId = map["formatId"] as? Int, // TODO: map to a value from medium_format table
-                name = map["name"] as? String,
+                name = nullableString(map, "name"),
                 tracks = mapTracks(map["tracks"] as? DuckDBArray)
             )
         }.sortedBy { it.position }
@@ -122,7 +122,7 @@ open class RowMapper {
 
                 lengthMs = map["length"] as? Int,
                 position = map["position"] as? Int,
-                number = map["number"] as? String,
+                number = nullableString(map, "number"),
                 recordingId = (map["recording_id"] as? UUID)?.toString(),
                 isDataTrack = map["is_data_track"] as? Boolean ?: false,
             )
@@ -168,7 +168,7 @@ open class RowMapper {
                 id = (map["artist_gid"] as UUID).toString(),
                 name = map["name"] as String,
                 type = (map["type"] as? Int)?.let { mapArtistType(it) },
-                disambiguation = map["disambiguation"] as? String
+                disambiguation = nullableString(map, "disambiguation")
             )
         }
     }
@@ -230,5 +230,9 @@ open class RowMapper {
     // TODO: ResultSet maps null to false, so it's not possible to return a nullable boolean
     protected open fun nullableBoolean(row: ResultSet, columnName: String): Boolean? =
         row.getBoolean(columnName)
+
+
+    protected open fun nullableString(row: Map<String, Any>, columnName: String): String? =
+        (row[columnName] as? String)?.takeUnless { it.isBlank() }
 
 }

@@ -99,10 +99,12 @@ open class RowMapper {
     open fun mapMedia(row: ResultSet): List<Medium> {
         val sqlArray = row.getArray("media") ?: return emptyList()
         val rawList = sqlArray.array as? Array<*> ?: return emptyList()
+        val releaseMaps = rawList.filterIsInstance<DuckDBStruct>().map { it.map }
 
-        return rawList.filterIsInstance<DuckDBStruct>().map { it.map }.map { map ->
+        return releaseMaps.map { map ->
             Medium(
-                position = (map["position"] as? Int),
+                // little optimization of the ProtoBuf model: If there's only one medium, set position to null.
+                position = if (releaseMaps.size == 1) null else (map["position"] as? Int),
                 formatId = map["formatId"] as? Int, // TODO: map to a value from medium_format table
                 name = map["name"] as? String,
                 tracks = mapTracks(map["tracks"] as? DuckDBArray)

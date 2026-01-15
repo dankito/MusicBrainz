@@ -10,6 +10,8 @@ data class Medium(
     /**
      * This is the ordinal number of the medium within a release.
      * For example, if a release is a 2-CD set, the first CD has position: 1, the second CD position: 2.
+     *
+     * For the ProtoBuf model: Is set to `null` if it's the only medium. On deserialization simply set it to `1` then.
      */
     @ProtoNumber(1) val position: Int? = null,
 

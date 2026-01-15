@@ -318,6 +318,8 @@ open class DuckDbDataMerger(
             DROP TABLE aggregated_aliases;
             DROP TABLE aggregated_isrcs;
             DROP TABLE aggregated_releases;
+            -- table created in mergeReleaseData()
+            DROP TABLE aggregated_artist_refs;
         """.trimIndent()
 
         connection.newStatement("Merge recording data") { it.execute(mergedQuery) }

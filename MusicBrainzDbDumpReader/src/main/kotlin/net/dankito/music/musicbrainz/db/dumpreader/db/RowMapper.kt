@@ -117,7 +117,7 @@ open class RowMapper {
 
         return rawList.filterIsInstance<DuckDBStruct>().map { it.map }.map { map ->
             Track(
-                artistName = map["artist_name"] as String,
+                artistName = map["artist_name"] as? String,
                 title = map["title"] as String,
 
                 lengthMs = map["length"] as? Int,

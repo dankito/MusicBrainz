@@ -179,14 +179,20 @@ open class DuckDbDataMerger(
                     'title': t.name,
                     'length': t.length,
                     'is_data_track': t.is_data_track,
-                    'artist_name': ar.name,
-                    'recording_id': r.gid,
+                    'recording_id': rec.gid,
+                    -- Only set artist_name if the track artist credit differs from the release group artist credit
+                    'artist_name': CASE 
+                        WHEN t.artist_credit != rg.artist_credit THEN ar.name 
+                        ELSE NULL 
+                    END
                 }) as tracks -- do not order tracks by t.position, it would cost too much memory, sort them in Kotlin code
             FROM track t
             JOIN medium m ON t.medium = m.id
             JOIN ranked_releases rr ON m.release = rr.release_id
+            JOIN release r ON rr.release_id = r.id
+            JOIN release_group rg ON r.release_group = rg.id
             LEFT JOIN aggregated_artist_refs ar ON t.artist_credit = ar.artist_credit
-            LEFT JOIN recording r ON t.recording = r.id
+            LEFT JOIN recording rec ON t.recording = rec.id
             WHERE rr.primary_rank = 1  -- Only primary releases to filter unmerged tracks early
             GROUP BY t.medium;
 

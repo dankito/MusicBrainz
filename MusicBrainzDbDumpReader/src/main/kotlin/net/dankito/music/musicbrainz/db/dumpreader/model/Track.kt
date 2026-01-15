@@ -7,7 +7,13 @@ import kotlinx.serialization.protobuf.ProtoNumber
 @Serializable
 @OptIn(ExperimentalSerializationApi::class)
 data class Track(
-    @ProtoNumber(1) val artistName: String,
+    /**
+     * Optimization of the ProtoBuf model: If Track's artist name equals Release's artist name, [artistName] is set to
+     * `null`. Saves approximately 400 MB disk space (= 10 %).
+     *
+     * On deserialization simply set it to [Release.artistName] then.
+     */
+    @ProtoNumber(1) val artistName: String? = null,
     @ProtoNumber(2) val title: String,
 
     @ProtoNumber(3) val lengthMs: Int? = null,
